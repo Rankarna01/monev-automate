@@ -34,9 +34,11 @@ import {
   buildDraftKeyboard,
   buildDraftMessage,
   buildEditInstructionMessage,
+  buildGitHubChoiceKeyboard,
   buildScheduleKeyboard,
   CALLBACK_ACTIONS,
   DRAFT_ACTIONS,
+  GITHUB_CHOICE_ACTIONS,
   MENU_ACTIONS,
 } from './messages.js';
 import { buildRepoSelectionKeyboard, getCachedRepos } from './repoKeyboard.js';
@@ -300,14 +302,84 @@ export function registerCallbacks(
       const commitsJson = JSON.stringify(result.commits);
       await repo.saveCommits(user.id, today, commitsJson);
 
+      const repoSummary = Object.entries(result.perRepoCount)
+        .map(([repoName, count]) => `• \`${repoName}\`: *${count} commit*`)
+        .join('\n');
+
+      await ctx.reply(
+        [
+          `✅ *Ditemukan ${result.commits.length} commit hari ini (\`${today}\`)*`,
+          repoSummary,
+          '',
+          'Apakah ada kegiatan tambahan lain (misalnya rapat, koordinasi, desain, atau testing) yang ingin digabungkan?',
+        ].join('\n'),
+        {
+          parse_mode: 'Markdown',
+          reply_markup: buildGitHubChoiceKeyboard(),
+        },
+      );
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      logger.error({ err: msg, userId: user.id, today }, 'Gagal menarik commit GitHub');
+      try {
+        await repo.updateStatus(user.id, today, 'gagal', { error: msg });
+      } catch {
+        // Abaikan jika transisi tidak memungkinkan
+      }
+      await ctx.reply(`❌ Gagal menarik commit GitHub: ${msg}`, {
+        reply_markup: new InlineKeyboard().text(
+          '🔄 Coba Lagi',
+          CALLBACK_ACTIONS.SUMMARIZE,
+        ),
+      });
+    }
+  });
+
+  bot.callbackQuery(GITHUB_CHOICE_ACTIONS.DIRECT, async (ctx) => {
+    await safeAnswerCallback(ctx, { text: 'Membuat ringkasan dari commit GitHub...' });
+
+    const user = await resolveCurrentUser(ctx, repo);
+    if (!user) return;
+    const today = getTodayWibDate();
+
+    const gemini = await getGeminiCredentials(config, repo);
+    if (!gemini) {
+      await ctx.reply('❌ Layanan Gemini AI global belum diatur admin.');
+      return;
+    }
+
+    const preQuota = await repo.getAiQuotaStatus(
+      user.id,
+      today,
+      config.AI_DAILY_LIMIT,
+    );
+    if (preQuota.remaining <= 0) {
+      await ctx.reply(
+        `⚠️ *Kuota AI harian kamu (${preQuota.used}/${preQuota.limit}) sudah habis.*\nKuota akan reset otomatis besok pukul 00:00 WIB.`,
+        { parse_mode: 'Markdown' },
+      );
+      return;
+    }
+
+    try {
+      const report = await repo.getTodayReport(user.id, today);
+      if (!report?.commits_json) {
+        await ctx.reply('❌ Data commit tidak ditemukan. Silakan klik *📋 Buat Laporan* lagi.', {
+          parse_mode: 'Markdown',
+        });
+        return;
+      }
+
+      const commits = JSON.parse(report.commits_json) as CommitSummaryItem[];
+      await disableInlineButtons(ctx, '🔄 *Merangkum commit GitHub dengan Gemini AI...*');
+
       const draft = await summarizeCommitsWithGemini({
         apiKey: gemini.apiKey,
         model: gemini.model,
         date: today,
-        commits: result.commits,
+        commits,
       });
 
-      // Potong kuota hanya setelah ringkasan AI berhasil dibuat
       const quota = await repo.consumeAiQuota(
         user.id,
         today,
@@ -321,24 +393,66 @@ export function registerCallbacks(
 
       await repo.saveDraft(user.id, today, {
         sourceMode: 'github',
-        commitsJson,
         ...draft,
         telegramMessageId: sentDraft.message_id,
       });
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      logger.error({ err: msg, userId: user.id, today }, 'Gagal membuat ringkasan');
+      logger.error({ err: msg, userId: user.id, today }, 'Gagal membuat ringkasan GitHub langsung');
       try {
         await repo.updateStatus(user.id, today, 'gagal', { error: msg });
       } catch {
-        // Abaikan jika transisi tidak memungkinkan
+        // Abaikan jika transisi gagal
       }
       await ctx.reply(`❌ Gagal membuat ringkasan: ${msg}`, {
         reply_markup: new InlineKeyboard().text(
           '🔄 Coba Lagi',
-          CALLBACK_ACTIONS.SUMMARIZE,
+          GITHUB_CHOICE_ACTIONS.DIRECT,
         ),
       });
+    }
+  });
+
+  bot.callbackQuery(GITHUB_CHOICE_ACTIONS.ADD_NOTES, async (ctx) => {
+    await safeAnswerCallback(ctx);
+    const user = await resolveCurrentUser(ctx, repo);
+    if (!user) return;
+    const today = getTodayWibDate();
+
+    const preQuota = await repo.getAiQuotaStatus(
+      user.id,
+      today,
+      config.AI_DAILY_LIMIT,
+    );
+    if (preQuota.remaining <= 0) {
+      await ctx.reply(
+        `⚠️ *Kuota AI harian kamu (${preQuota.used}/${preQuota.limit}) sudah habis.*\nKuota akan reset otomatis besok pukul 00:00 WIB.`,
+        { parse_mode: 'Markdown' },
+      );
+      return;
+    }
+
+    try {
+      await repo.updateStatus(user.id, today, 'menunggu_catatan_hybrid', {
+        sourceMode: 'hybrid',
+      });
+      await disableInlineButtons(
+        ctx,
+        '➕ *Mode Gabungan (Commit GitHub + Catatan Tambahan) aktif.*',
+      );
+      await ctx.reply(
+        [
+          '✍️ *Kirim Catatan Kegiatan Tambahan*',
+          `Sisa kuota AI hari ini: *${preQuota.remaining}/${preQuota.limit}*`,
+          '',
+          'Ketik kegiatan tambahanmu hari ini (contoh: _"ikut daily standup, diskusi desain dashboard, dan bantu testing API"_).',
+          'Gemini akan **menggabungkan commit GitHub + catatan ini** menjadi satu laporan Monev.',
+        ].join('\n'),
+        { parse_mode: 'Markdown' },
+      );
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      await ctx.reply(`❌ Tidak dapat masuk mode catatan tambahan: ${msg}`);
     }
   });
 
@@ -492,12 +606,20 @@ export function registerCallbacks(
               date: today,
               manualNotes: report.manual_notes,
             })
-          : await summarizeCommitsWithGemini({
-              apiKey: gemini.apiKey,
-              model: gemini.model,
-              date: today,
-              commits: JSON.parse(report.commits_json!) as CommitSummaryItem[],
-            });
+          : report.source_mode === 'hybrid' && report.manual_notes && report.commits_json
+            ? await summarizeManualNotesWithGemini({
+                apiKey: gemini.apiKey,
+                model: gemini.model,
+                date: today,
+                manualNotes: report.manual_notes,
+                commits: JSON.parse(report.commits_json) as CommitSummaryItem[],
+              })
+            : await summarizeCommitsWithGemini({
+                apiKey: gemini.apiKey,
+                model: gemini.model,
+                date: today,
+                commits: JSON.parse(report.commits_json!) as CommitSummaryItem[],
+              });
 
       const sentDraft = await ctx.reply(buildDraftMessage(today, draft, quota), {
         parse_mode: 'Markdown',

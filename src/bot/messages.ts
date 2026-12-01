@@ -19,6 +19,11 @@ export const DRAFT_ACTIONS = {
   CANCEL: 'draft:cancel',
 } as const;
 
+export const GITHUB_CHOICE_ACTIONS = {
+  DIRECT: 'github:direct',
+  ADD_NOTES: 'github:add_notes',
+} as const;
+
 export const MENU_ACTIONS = {
   STATUS: 'menu:status',
   TES: 'menu:tes',
@@ -104,6 +109,15 @@ export function buildDraftKeyboard(): InlineKeyboard {
     .row()
     .text('🔄 Buat Ulang', DRAFT_ACTIONS.REGENERATE)
     .text('❌ Batal', DRAFT_ACTIONS.CANCEL);
+}
+
+/**
+ * Membuat inline keyboard setelah commit GitHub ditarik: langsung ringkas atau tambah catatan lain.
+ */
+export function buildGitHubChoiceKeyboard(): InlineKeyboard {
+  return new InlineKeyboard()
+    .text('🚀 Langsung Ringkas', GITHUB_CHOICE_ACTIONS.DIRECT)
+    .text('➕ Tambah Catatan Lain', GITHUB_CHOICE_ACTIONS.ADD_NOTES);
 }
 
 /**

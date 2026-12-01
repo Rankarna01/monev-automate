@@ -16,6 +16,7 @@ import {
   saveUserGitHubCredentials,
   validateGitHubToken,
 } from '../github/auth.js';
+import type { CommitSummaryItem } from '../github/commits.js';
 import { parseRepoFullName } from '../github/commits.js';
 import type { SchedulerService } from '../scheduler/cron.js';
 import {
@@ -415,8 +416,12 @@ export function registerCommands(
     const today = getTodayWibDate();
     const report = await repo.getTodayReport(user.id, today);
 
-    // 1. Mode Catatan AI (Tanpa GitHub): kembangkan poin singkat menjadi 3 kolom Monev
-    if (report?.status === 'menunggu_catatan') {
+    // 1. Mode Catatan AI (Tanpa GitHub) atau Mode Hybrid (GitHub + Catatan Tambahan)
+    if (
+      report?.status === 'menunggu_catatan' ||
+      report?.status === 'menunggu_catatan_hybrid'
+    ) {
+      const isHybrid = report.status === 'menunggu_catatan_hybrid';
       const gemini = await getGeminiCredentials(config, repo);
       if (!gemini) {
         await ctx.reply('❌ Layanan Gemini AI global belum diatur oleh admin.');
@@ -437,20 +442,29 @@ export function registerCommands(
           return;
         }
 
+        const commits: CommitSummaryItem[] =
+          isHybrid && report.commits_json
+            ? (JSON.parse(report.commits_json) as CommitSummaryItem[])
+            : [];
+
         await repo.updateStatus(user.id, today, 'mengambil_data', {
           manualNotes: text,
-          sourceMode: 'manual_ai',
+          sourceMode: isHybrid ? 'hybrid' : 'manual_ai',
         });
 
-        await ctx.reply('🔄 *Mengembangkan catatan kegiatanmu dengan Gemini AI...*', {
-          parse_mode: 'Markdown',
-        });
+        await ctx.reply(
+          isHybrid
+            ? '🔄 *Menggabungkan commit GitHub + catatanmu dengan Gemini AI...*'
+            : '🔄 *Mengembangkan catatan kegiatanmu dengan Gemini AI...*',
+          { parse_mode: 'Markdown' },
+        );
 
         const draft = await summarizeManualNotesWithGemini({
           apiKey: gemini.apiKey,
           model: gemini.model,
           date: today,
           manualNotes: text,
+          commits,
         });
 
         const quota = await repo.consumeAiQuota(
@@ -465,7 +479,7 @@ export function registerCommands(
         });
 
         await repo.saveDraft(user.id, today, {
-          sourceMode: 'manual_ai',
+          sourceMode: isHybrid ? 'hybrid' : 'manual_ai',
           manualNotes: text,
           ...draft,
           telegramMessageId: sent.message_id,

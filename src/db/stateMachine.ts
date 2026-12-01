@@ -1,6 +1,7 @@
 export const REPORT_STATUSES = [
   'menunggu_trigger',
   'menunggu_catatan',
+  'menunggu_catatan_hybrid',
   'menunggu_foto',
   'menunggu_voice',
   'mengambil_data',
@@ -19,6 +20,7 @@ const ALLOWED_TRANSITIONS: Record<ReportStatus, readonly ReportStatus[]> = {
   menunggu_trigger: [
     'mengambil_data',
     'menunggu_catatan',
+    'menunggu_catatan_hybrid',
     'menunggu_foto',
     'menunggu_voice',
     'dilewati',
@@ -32,6 +34,19 @@ const ALLOWED_TRANSITIONS: Record<ReportStatus, readonly ReportStatus[]> = {
     'draf_siap',
     'dilewati',
     'kedaluwarsa',
+    'gagal',
+  ],
+  menunggu_catatan_hybrid: [
+    'mengambil_data',
+    'draf_siap',
+    'dilewati',
+    'kedaluwarsa',
+    'gagal',
+  ],
+  mengambil_data: [
+    'draf_siap',
+    'menunggu_catatan_hybrid',
+    'dilewati',
     'gagal',
   ],
   menunggu_foto: [
@@ -52,10 +67,10 @@ const ALLOWED_TRANSITIONS: Record<ReportStatus, readonly ReportStatus[]> = {
     'kedaluwarsa',
     'gagal',
   ],
-  mengambil_data: ['draf_siap', 'dilewati', 'gagal'],
   draf_siap: [
     'menunggu_edit',
     'menunggu_catatan',
+    'menunggu_catatan_hybrid',
     'menunggu_foto',
     'menunggu_voice',
     'mengambil_data',
@@ -69,6 +84,7 @@ const ALLOWED_TRANSITIONS: Record<ReportStatus, readonly ReportStatus[]> = {
   gagal: [
     'mengambil_data',
     'menunggu_catatan',
+    'menunggu_catatan_hybrid',
     'menunggu_foto',
     'menunggu_voice',
     'draf_siap',
@@ -104,6 +120,7 @@ export function formatStatusLabel(status: ReportStatus): string {
   const labels: Record<ReportStatus, string> = {
     menunggu_trigger: '⏳ Menunggu aksi',
     menunggu_catatan: '✍️ Menunggu catatan kegiatan',
+    menunggu_catatan_hybrid: '➕ Menunggu catatan tambahan (Hybrid)',
     menunggu_foto: '📷 Menunggu foto kegiatan',
     menunggu_voice: '🎤 Menunggu voice note kegiatan',
     mengambil_data: '🔄 Mengambil data & merangkum',
