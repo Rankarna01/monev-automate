@@ -135,12 +135,7 @@ export async function handleTesAction(
     return;
   }
 
-  if (
-    existing &&
-    (existing.status === 'dilewati' ||
-      existing.status === 'gagal' ||
-      existing.status === 'kedaluwarsa')
-  ) {
+  if (existing && existing.status !== 'menunggu_trigger') {
     await deps.repo.resetNonSubmittedReport(user.id, today);
   }
 
@@ -184,12 +179,7 @@ export async function handleManualNotesPromptAction(
     return;
   }
 
-  if (
-    existing &&
-    (existing.status === 'dilewati' ||
-      existing.status === 'gagal' ||
-      existing.status === 'kedaluwarsa')
-  ) {
+  if (existing && existing.status !== 'menunggu_trigger') {
     await deps.repo.resetNonSubmittedReport(user.id, today);
   }
 
@@ -402,12 +392,7 @@ export async function handleMediaModePromptAction(
     return;
   }
 
-  if (
-    existing &&
-    (existing.status === 'dilewati' ||
-      existing.status === 'gagal' ||
-      existing.status === 'kedaluwarsa')
-  ) {
+  if (existing && existing.status !== 'menunggu_trigger') {
     await deps.repo.resetNonSubmittedReport(user.id, today);
   }
 

@@ -44,6 +44,7 @@ const ALLOWED_TRANSITIONS: Record<ReportStatus, readonly ReportStatus[]> = {
     'gagal',
   ],
   mengambil_data: [
+    'menunggu_trigger',
     'draf_siap',
     'menunggu_catatan_hybrid',
     'dilewati',

@@ -252,7 +252,12 @@ export function registerCallbacks(
 
     const existing = await repo.getTodayReport(user.id, today);
     if (existing?.status === 'mengambil_data') {
-      return;
+      const ageMs = Date.now() - new Date(existing.updated_at).getTime();
+      if (ageMs < 45_000) {
+        return;
+      }
+      // Jika sudah lebih dari 45 detik (mis. timeout sebelumnya), reset otomatis agar tidak deadlock
+      await repo.resetNonSubmittedReport(user.id, today);
     }
 
     const preQuota = await repo.getAiQuotaStatus(
@@ -301,6 +306,9 @@ export function registerCallbacks(
 
       const commitsJson = JSON.stringify(result.commits);
       await repo.saveCommits(user.id, today, commitsJson);
+      await repo.updateStatus(user.id, today, 'menunggu_trigger', {
+        sourceMode: 'github',
+      });
 
       const repoSummary = Object.entries(result.perRepoCount)
         .map(([repoName, count]) => `• \`${repoName}\`: *${count} commit*`)
@@ -371,6 +379,9 @@ export function registerCallbacks(
       }
 
       const commits = JSON.parse(report.commits_json) as CommitSummaryItem[];
+      await repo.updateStatus(user.id, today, 'mengambil_data', {
+        sourceMode: 'github',
+      });
       await disableInlineButtons(ctx, '🔄 *Merangkum commit GitHub dengan Gemini AI...*');
 
       const draft = await summarizeCommitsWithGemini({
