@@ -13,9 +13,9 @@ const MAX_VALIDATION_RETRIES = 2;
 const PER_MODEL_TIMEOUT_MS = 12_000;
 const FALLBACK_MODELS = [
   'gemini-3.5-flash-lite',
+  'gemini-4-hydrogen',
+  'gemini-3.1-flash-lite',
   'gemini-3.8-flash',
-  'gemini-3.7-flash',
-  'gemini-3.5-flash',
 ];
 
 export interface SummarizeOptions {
