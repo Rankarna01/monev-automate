@@ -17,6 +17,7 @@ import type { Logger } from '../utils/logger.js';
 import { getTodayWibDate } from '../utils/time.js';
 import {
   decodeMediaRef,
+  getPendingRepoLinkKey,
   handleGeminiStatusAction,
   handleGitHubStatusAction,
   handleManualNotesPromptAction,
@@ -742,6 +743,24 @@ export function registerCallbacks(
         parse_mode: 'Markdown',
         reply_markup: keyboard,
       },
+    );
+  });
+
+  bot.callbackQuery('repo_add_link', async (ctx) => {
+    await safeAnswerCallback(ctx);
+    const user = await resolveCurrentUser(ctx, repo);
+    if (!user) return;
+
+    await repo.setSetting(getPendingRepoLinkKey(user.id), '1');
+    await ctx.reply(
+      [
+        '🔗 *Tambah Repositori Tim via Link*',
+        'Silakan kirim link repositori GitHub (contoh: `https://github.com/owner/nama-repo` atau `owner/nama-repo`).',
+        '',
+        '🔒 Sistem akan memverifikasi keamanan apakah akun GitHub-mu tergabung sebagai pemilik, kolaborator tim, atau kontributor di repo tersebut.',
+        '_(Ketik `batal` untuk membatalkan.)_',
+      ].join('\n'),
+      { parse_mode: 'Markdown' },
     );
   });
 

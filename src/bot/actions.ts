@@ -1,11 +1,15 @@
-import type { Bot, Context } from 'grammy';
+import { InlineKeyboard, type Bot, type Context } from 'grammy';
 import { getGeminiCredentials } from '../ai/config.js';
 import { summarizeMediaWithGemini } from '../ai/summarize.js';
 import type { AppConfig } from '../config.js';
 import type { ReportRepo, UserRecord } from '../db/repo.js';
 import { formatStatusLabel } from '../db/stateMachine.js';
 import { getUserGitHubCredentials, validateGitHubToken } from '../github/auth.js';
-import { listAccessibleRepos } from '../github/commits.js';
+import {
+  listAccessibleRepos,
+  parseRepoFullName,
+  verifyUserRepoMembership,
+} from '../github/commits.js';
 import type { SchedulerService } from '../scheduler/cron.js';
 import { formatScheduleDays } from '../scheduler/scheduleParser.js';
 import type { Logger } from '../utils/logger.js';
@@ -271,7 +275,15 @@ export async function handleRepoListAction(
   try {
     const accessible = await listAccessibleRepos(creds.token);
     if (accessible.length === 0) {
-      await ctx.reply('ℹ️ Tidak ada repository yang dapat diakses oleh token GitHub ini.');
+      await ctx.reply(
+        'ℹ️ Tidak ada repository milik pribadi yang tampil dari token ini.\nJika kamu di-invite ke repo tim, klik tombol di bawah untuk menambahkannya lewat link:',
+        {
+          reply_markup: new InlineKeyboard().text(
+            '🔗 Tambah Repo via Link',
+            'repo_add_link',
+          ),
+        },
+      );
       return;
     }
 
@@ -527,4 +539,77 @@ export async function processMediaToDraft(
     ...draft,
     telegramMessageId: sent.message_id,
   });
+}
+
+export function getPendingRepoLinkKey(userId: number): string {
+  return `pending_repo_link:${userId}`;
+}
+
+/**
+ * Memvalidasi link/nama repo GitHub, mengecek keamanan apakah akun GitHub user
+ * benar-benar tergabung di repo tersebut, lalu menambahkannya ke whitelist.
+ */
+export async function handleAddRepoByLinkInput(
+  ctx: Context,
+  deps: BotActionDeps,
+  user: UserRecord,
+  rawInput: string,
+): Promise<void> {
+  const creds = getUserGitHubCredentials(deps.config, user);
+  if (!creds) {
+    await ctx.reply(
+      '❌ Akun GitHub belum terhubung. Kirim `/github` terlebih dahulu.',
+      { parse_mode: 'Markdown' },
+    );
+    return;
+  }
+
+  let parsed: { owner: string; repo: string };
+  try {
+    parsed = parseRepoFullName(rawInput);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    await ctx.reply(`❌ ${msg}`);
+    return;
+  }
+
+  await ctx.reply(
+    `🔒 *Memverifikasi keanggotaan akun \`${creds.username}\` pada \`${parsed.owner}/${parsed.repo}\`...*`,
+    { parse_mode: 'Markdown' },
+  );
+
+  try {
+    const check = await verifyUserRepoMembership({
+      token: creds.token,
+      username: creds.username,
+      owner: parsed.owner,
+      repo: parsed.repo,
+    });
+
+    if (!check.allowed) {
+      await ctx.reply(
+        `🚫 *Verifikasi Keamanan Ditolak*\n${check.reason}`,
+        { parse_mode: 'Markdown' },
+      );
+      return;
+    }
+
+    const updated = await deps.repo.updateUserRepos(user.id, [
+      ...user.whitelisted_repos,
+      check.fullName,
+    ]);
+
+    await ctx.reply(
+      [
+        '✅ *Repositori Terverifikasi & Ditambahkan!*',
+        `• Repo: \`${check.fullName}\``,
+        `• Status akses: *${check.roleReason}*`,
+        `• Total whitelist aktif: *${updated.whitelisted_repos.length} repo*`,
+      ].join('\n'),
+      { parse_mode: 'Markdown' },
+    );
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    await ctx.reply(`❌ Gagal memverifikasi repo: ${msg}`);
+  }
 }

@@ -53,6 +53,7 @@ export function buildRepoSelectionKeyboard(
     keyboard.row();
   }
 
+  keyboard.text('🔗 Tambah Repo via Link', 'repo_add_link').row();
   keyboard.text('✔️ Selesai', 'repo_done');
 
   return { keyboard, totalPages, currentPage };

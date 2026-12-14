@@ -15,10 +15,26 @@ describe('github commits helpers', () => {
     expect(() => getWibDayRange('25-11-2026')).toThrow();
   });
 
-  it('mem-parsing format owner/nama repo dengan validasi', () => {
+  it('mem-parsing format owner/nama repo dan URL GitHub dengan validasi', () => {
     expect(parseRepoFullName('Rankarna01/monev-automate')).toEqual({
       owner: 'Rankarna01',
       repo: 'monev-automate',
+    });
+    expect(parseRepoFullName('https://github.com/team-org/project-a')).toEqual({
+      owner: 'team-org',
+      repo: 'project-a',
+    });
+    expect(
+      parseRepoFullName('https://github.com/team-org/project-a.git'),
+    ).toEqual({
+      owner: 'team-org',
+      repo: 'project-a',
+    });
+    expect(
+      parseRepoFullName('https://github.com/team-org/project-a/tree/main'),
+    ).toEqual({
+      owner: 'team-org',
+      repo: 'project-a',
     });
     expect(() => parseRepoFullName('invalid-repo')).toThrow();
   });

@@ -17,7 +17,6 @@ import {
   validateGitHubToken,
 } from '../github/auth.js';
 import type { CommitSummaryItem } from '../github/commits.js';
-import { parseRepoFullName } from '../github/commits.js';
 import type { SchedulerService } from '../scheduler/cron.js';
 import {
   formatScheduleDays,
@@ -28,6 +27,8 @@ import type { Logger } from '../utils/logger.js';
 import { getTodayWibDate } from '../utils/time.js';
 import { parseDraftEditText, validateDraft } from '../utils/validate.js';
 import {
+  getPendingRepoLinkKey,
+  handleAddRepoByLinkInput,
   handleGeminiStatusAction,
   handleGitHubStatusAction,
   handleManualNotesPromptAction,
@@ -282,21 +283,7 @@ export function registerCommands(
     const [sub, target] = raw.split(/\s+/);
 
     if (sub === 'tambah' && target) {
-      try {
-        const parsed = parseRepoFullName(target);
-        const fullName = `${parsed.owner}/${parsed.repo}`;
-        const updated = await repo.updateUserRepos(user.id, [
-          ...user.whitelisted_repos,
-          fullName,
-        ]);
-        await ctx.reply(
-          `✅ \`${fullName}\` ditambahkan ke whitelist (total: ${updated.whitelisted_repos.length} repo).`,
-          { parse_mode: 'Markdown' },
-        );
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        await ctx.reply(`❌ ${msg}`);
-      }
+      await handleAddRepoByLinkInput(ctx, deps, user, target);
       return;
     }
 
@@ -412,6 +399,19 @@ export function registerCommands(
 
     const user = await resolveCurrentUser(ctx, repo);
     if (!user) return;
+
+    // 0. Mode input link repo tim (verifikasi keanggotaan GitHub)
+    const pendingRepoLinkKey = getPendingRepoLinkKey(user.id);
+    const isPendingRepoLink = await repo.getSetting(pendingRepoLinkKey);
+    if (isPendingRepoLink === '1') {
+      await repo.setSetting(pendingRepoLinkKey, '');
+      if (text.toLowerCase() === 'batal') {
+        await ctx.reply('❌ Penambahan repositori via link dibatalkan.');
+        return;
+      }
+      await handleAddRepoByLinkInput(ctx, deps, user, text);
+      return;
+    }
 
     const today = getTodayWibDate();
     const report = await repo.getTodayReport(user.id, today);

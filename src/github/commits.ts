@@ -32,14 +32,151 @@ export function getWibDayRange(dateStr: string): { since: string; until: string 
 }
 
 /**
- * Mem-parsing repo format "owner/name".
+ * Mem-parsing input repo berupa "owner/name" atau URL GitHub
+ * (contoh: https://github.com/owner/repo, https://github.com/owner/repo.git, github.com/owner/repo/tree/main).
  */
-export function parseRepoFullName(fullName: string): { owner: string; repo: string } {
-  const parts = fullName.trim().split('/');
+export function parseRepoFullName(input: string): { owner: string; repo: string } {
+  let cleaned = input.trim();
+
+  // Tangani format URL GitHub
+  const urlMatch = /^(?:https?:\/\/)?(?:www\.)?github\.com\/([^/\s]+)\/([^/\s?#]+)/i.exec(
+    cleaned,
+  );
+  if (urlMatch) {
+    const owner = urlMatch[1];
+    const repo = urlMatch[2].replace(/\.git$/i, '');
+    if (owner && repo) {
+      return { owner, repo };
+    }
+  }
+
+  cleaned = cleaned.replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '');
+  const parts = cleaned.split('/');
   if (parts.length !== 2 || !parts[0] || !parts[1]) {
-    throw new Error(`Format repo tidak valid: "${fullName}". Gunakan format owner/nama`);
+    throw new Error(
+      `Format repo tidak valid: "${input}". Kirim link GitHub (https://github.com/owner/repo) atau format owner/nama.`,
+    );
   }
   return { owner: parts[0], repo: parts[1] };
+}
+
+export interface RepoMembershipResult {
+  allowed: boolean;
+  fullName: string;
+  roleReason?: string;
+  reason?: string;
+}
+
+/**
+ * Verifikasi keamanan: mengecek apakah akun GitHub pengguna saat ini benar-benar
+ * pemilik, kolaborator/anggota tim yang di-invite, atau kontributor di repo tersebut.
+ */
+export async function verifyUserRepoMembership(options: {
+  token: string;
+  username: string;
+  owner: string;
+  repo: string;
+}): Promise<RepoMembershipResult> {
+  const octokit = new Octokit({ auth: options.token });
+  const targetFullName = `${options.owner}/${options.repo}`;
+  const lowerUser = options.username.trim().toLowerCase();
+
+  try {
+    const { data: repoData } = await octokit.repos.get({
+      owner: options.owner,
+      repo: options.repo,
+    });
+
+    const canonicalName = repoData.full_name || targetFullName;
+
+    // 1. Pemilik langsung
+    if (repoData.owner?.login?.toLowerCase() === lowerUser) {
+      return { allowed: true, fullName: canonicalName, roleReason: 'pemilik repo' };
+    }
+
+    // 2. Repo private yang bisa diakses token -> pasti di-invite / anggota org
+    if (repoData.private) {
+      return {
+        allowed: true,
+        fullName: canonicalName,
+        roleReason: 'anggota / kolaborator repo private',
+      };
+    }
+
+    // 3. Hak akses tim pada repo public (push/admin/maintain/triage)
+    const perms = repoData.permissions;
+    if (perms?.admin || perms?.maintain || perms?.push || perms?.triage) {
+      return {
+        allowed: true,
+        fullName: canonicalName,
+        roleReason: 'kolaborator / anggota tim',
+      };
+    }
+
+    // 4. Cek eksplisit API collaborator
+    if (lowerUser) {
+      try {
+        const collabRes = await octokit.repos.checkCollaborator({
+          owner: options.owner,
+          repo: options.repo,
+          username: options.username,
+        });
+        if (collabRes.status === 204) {
+          return {
+            allowed: true,
+            fullName: canonicalName,
+            roleReason: 'kolaborator terdaftar',
+          };
+        }
+      } catch {
+        // 403/404 berarti tidak punya izin lihat daftar collaborator atau bukan collaborator -> lanjut cek kontributor
+      }
+
+      // 5. Cek apakah akun pernah memiliki commit di repo tersebut
+      try {
+        const { data: authoredCommits } = await octokit.repos.listCommits({
+          owner: options.owner,
+          repo: options.repo,
+          author: options.username,
+          per_page: 1,
+        });
+        if (authoredCommits.length > 0) {
+          return {
+            allowed: true,
+            fullName: canonicalName,
+            roleReason: 'kontributor commit',
+          };
+        }
+      } catch {
+        // Abaikan jika gagal cek commit
+      }
+    }
+
+    return {
+      allowed: false,
+      fullName: canonicalName,
+      reason: `Akun GitHub \`${options.username}\` tidak terdeteksi sebagai pemilik, kolaborator tim, maupun kontributor pada \`${canonicalName}\`.`,
+    };
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'status' in error) {
+      const status = (error as { status?: number }).status;
+      if (status === 404) {
+        return {
+          allowed: false,
+          fullName: targetFullName,
+          reason: `Repositori \`${targetFullName}\` tidak ditemukan atau token GitHub-mu belum memiliki izin akses ke repo tersebut.`,
+        };
+      }
+      if (status === 401 || status === 403) {
+        return {
+          allowed: false,
+          fullName: targetFullName,
+          reason: `Token GitHub tidak memiliki izin untuk mengakses \`${targetFullName}\`. Pastikan undangan kolaborator sudah diterima dan izin token mencakup repo tersebut.`,
+        };
+      }
+    }
+    throw mapGitHubError(error, targetFullName);
+  }
 }
 
 /**
